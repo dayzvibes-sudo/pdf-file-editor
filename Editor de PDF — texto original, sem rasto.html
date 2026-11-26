@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Editor de PDF — texto original, sem rasto</title>
+<style>
+:root{--bg:#f6f5f1;--fg:#1d1d1b;--mut:#6b6a64;--card:#fff;--line:#dcdad2;--ac:#c2410c;--acf:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#171716;--fg:#ecebe6;--mut:#9a988f;--card:#222220;--line:#383835;--ac:#fb923c;--acf:#1a1a18;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#171716;--fg:#ecebe6;--mut:#9a988f;--card:#222220;--line:#383835;--ac:#fb923c;--acf:#1a1a18;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--card)}
+h1{font:600 16px/1 Georgia,serif;margin:0 12px 0 0;letter-spacing:.2px}
+button,.btn{font:inherit;font-size:14px;padding:7px 12px;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:8px;cursor:pointer}
+button:hover,.btn:hover{border-color:var(--ac)}
+button:disabled{opacity:.4;cursor:default}
+.pri{background:var(--ac);color:var(--acf);border-color:var(--ac);font-weight:600}
+label.k{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--mut)}
+.sp{flex:1}
+main{padding:16px;display:flex;flex-direction:column;align-items:center;gap:12px}
+#empty{max-width:640px;width:100%;border:2px dashed var(--line);border-radius:14px;padding:32px 24px;text-align:center}
+#empty h2{font:600 22px/1.2 Georgia,serif;margin:0 0 8px}
+#empty p,#empty li{color:var(--mut);font-size:14px}
+#empty ul{text-align:left;margin:14px auto 0;max-width:520px;padding-left:20px}
+#meta{font-size:12.5px;color:var(--mut);max-width:800px;text-align:center}
+.wrap{max-width:100%;overflow-x:auto}
+#pg{position:relative;background:#fff;box-shadow:0 2px 14px rgba(0,0,0,.25);margin:0 auto}
+#cv{display:block}
+#ov{position:absolute;inset:0}
+.h{position:absolute;cursor:text;border-radius:2px}
+.h:hover{outline:1.5px solid var(--ac);background:rgba(194,65,12,.1)}
+.h.ro{cursor:not-allowed}.h.ro:hover{outline:1px dashed #888;background:transparent}
+.ed{position:absolute;z-index:5;background:#fff;color:#000;border:1.5px solid var(--ac);outline:0;padding:0 2px;margin:-1px 0 0 -2px;field-sizing:content}
+#toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:10px;max-width:90vw;font-size:14px;display:none;z-index:9}
+#bz{display:none;font-size:13px;color:var(--ac)}
+</style>
+</head>
+<body>
+<header>
+<h1>Editor de PDF</h1>
+<label class="btn pri">Abrir PDF<input id="fi" type="file" accept="application/pdf" hidden></label>
+<button id="un" disabled>Desfazer</button>
+<button id="pv" disabled>‹</button><span id="pi">–</span><button id="nx" disabled>›</button>
+<button id="zo" disabled>−</button><button id="zi" disabled>+</button>
+<span id="bz">a processar…</span>
+<span class="sp"></span>
+<label class="k"><input id="cl" type="checkbox" checked> Limpar metadados ao exportar</label>
+<button id="ex" class="pri" disabled>Exportar PDF</button>
+</header>
+<main>
+<div id="empty">
+<h2>Edita o texto do PDF sem deixar rasto</h2>
+<p>Arrasta um PDF para aqui ou usa “Abrir PDF”. Tudo corre no teu browser — o ficheiro não sai do teu computador.</p>
+<ul>
+<li>Clica num texto para o editar. A alteração é feita no próprio conteúdo do PDF: o texto antigo desaparece do ficheiro (não é tapado), e a fonte, o tamanho, a cor e a posição mantêm-se.</li>
+<li>Só podes usar carateres que a fonte embutida já tenha (normalmente os que já aparecem no documento). Se faltar algum, é indicado qual.</li>
+<li>Ao exportar, o PDF é reescrito de raiz: sem Info, XMP, ID, datas, produtor nem objetos antigos.</li>
+<li>Texto não editável (a tracejado ao passar o rato): fontes ou estruturas que este editor não consegue recodificar com segurança, ou texto dentro de formulários XObject.</li>
+</ul>
+</div>
+<div id="meta"></div>
+<div class="wrap"><div id="pg" hidden><canvas id="cv"></canvas><div id="ov"></div></div></div>
+</main>
+<div id="toast"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script>
+const {PDFDocument,PDFName,PDFRef,PDFDict,decodePDFRawStream}=PDFLib;
+pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+const $=s=>document.querySelector(s),K=n=>PDFName.of(n),nz=s=>s.replace(/\s+/g,'');
+let bytes,hist=[],pdf,pn=1,sc=1.4,items=[],fname='documento.pdf';
+const L1=u=>{let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return s};
+const B1=s=>{const u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u};
+let tt;const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(tt);tt=setTimeout(()=>t.style.display='none',6000)};
+const busy=b=>$('#bz').style.display=b?'inline':'none';
+
+function contents(d,pg){
+ const c=d.context,raw=pg.node.get(K('Contents')),v=c.lookup(raw);
+ const refs=v&&v.asArray?v.asArray():raw?[raw]:[];
+ return{src:refs.map(r=>L1(decodePDFRawStream(c.lookup(r)).decode())).join('\n'),refs:refs.filter(r=>r instanceof PDFRef)};
+}
+const hx=h=>{let s='';for(let i=0;i<h.length;i+=4)s+=String.fromCharCode(parseInt(h.substr(i,4),16));return s};
+function fontInfo(c,fd){
+ const t=c.lookup(fd.get(K('Subtype'))),f={w:t&&String(t)=='/Type0'?2:1,dec:new Map,enc:new Map,max:1};
+ const tu=c.lookup(fd.get(K('ToUnicode')));
+ if(tu&&tu.contents){
+  const x=L1(decodePDFRawStream(tu).decode());
+  for(const m of x.matchAll(/beginbfchar([\s\S]*?)endbfchar/g))for(const p of m[1].matchAll(/<(\w+)>\s*<(\w+)>/g))f.dec.set(parseInt(p[1],16),hx(p[2]));
+  for(const m of x.matchAll(/beginbfrange([\s\S]*?)endbfrange/g))for(const p of m[1].matchAll(/<(\w+)>\s*<(\w+)>\s*(<\w+>|\[[^\]]*\])/g)){
+   const a=parseInt(p[1],16),b=parseInt(p[2],16);
+   if(p[3][0]=='[')[...p[3].matchAll(/<(\w+)>/g)].forEach((q,i)=>f.dec.set(a+i,hx(q[1])));
+   else{const s=hx(p[3].slice(1,-1));for(let k=a;k<=b;k++)f.dec.set(k,s.slice(0,-1)+String.fromCharCode(s.charCodeAt(s.length-1)+k-a))}
+  }
+ }
+ if(f.w==1)for(let k=32;k<256;k++)if(!f.dec.has(k))f.dec.set(k,String.fromCharCode(k));
+ for(const[k,s]of f.dec){if(!f.enc.has(s))f.enc.set(s,k);f.max=Math.max(f.max,s.length)}
+ return f;
+}
+function encode(f,t){
+ let h='';const bad=new Set;
+ for(let i=0;i<t.length;){let ok=0;
+  for(let n=Math.min(f.max,t.length-i);n>0;n--){const k=f.enc.get(t.substr(i,n));if(k!==undefined){h+=k.toString(16).padStart(f.w*2,'0');i+=n;ok=1;break}}
+  if(!ok){bad.add(t[i]);i++}}
+ return{h,bad};
+}
+// Tokenizador do content stream: localiza Tj / TJ / ' com o respetivo intervalo e a fonte ativa
+function parse(src,d,res){
+ const c=d.context,fonts={},runs=[],n=src.length,dl=/[\s\0()<>\[\]{}\/%]/;
+ const fd=res&&c.lookup(res.get(K('Font')));
+ const F=nm=>{if(!(nm in fonts)){const x=fd&&fd.get&&c.lookup(fd.get(K(nm)));fonts[nm]=x&&x.get?fontInfo(c,x):null}return fonts[nm]};
+ let i=0,st=[],cur=null;
+ while(i<n){
+  const ch=src[i];
+  if(/[\s\0]/.test(ch)){i++;continue}
+  if(ch=='%'){while(i<n&&src[i]!='\n'&&src[i]!='\r')i++;continue}
+  const s=i;
+  if(ch=='('){let dp=1;const b=[];i++;
+   while(i<n&&dp){let x=src[i];
+    if(x=='\\'){x=src[++i];
+     if(/[0-7]/.test(x)){let o=x;while(o.length<3&&/[0-7]/.test(src[i+1]))o+=src[++i];b.push(parseInt(o,8)&255)}
+     else if(x=='n')b.push(10);else if(x=='r')b.push(13);else if(x=='t')b.push(9);else if(x=='b')b.push(8);else if(x=='f')b.push(12);
+     else if(x=='\r'||x=='\n'){if(x=='\r'&&src[i+1]=='\n')i++}else b.push(x.charCodeAt(0))}
+    else if(x=='('){dp++;b.push(40)}else if(x==')'){dp--;if(dp)b.push(41)}else b.push(x.charCodeAt(0)&255);
+    i++}
+   st.push({k:'s',s,e:i,b});continue}
+  if(ch=='<'&&src[i+1]!='<'){const j=src.indexOf('>',i),h=src.slice(i+1,j).replace(/\s/g,''),b=[];
+   for(let k=0;k<h.length;k+=2)b.push(parseInt((h.substr(k,2)+'0').slice(0,2),16));
+   i=j+1;st.push({k:'s',s,e:i,b});continue}
+  if(ch=='<'||ch=='>'){i+=2;st.push({k:'x',s,e:i});continue}
+  if(ch=='['){st.push({k:'[',s});i++;continue}
+  if(ch==']'){const a=[];while(st.length&&st[st.length-1].k!='[')a.unshift(st.pop());const m=st.pop();st.push({k:'a',s:m?m.s:s,e:i+1,a});i++;continue}
+  if(ch=='/'){i++;while(i<n&&!dl.test(src[i]))i++;st.push({k:'n',s,e:i,v:src.slice(s+1,i)});continue}
+  while(i<n&&!dl.test(src[i]))i++;
+  if(i==s){i++;continue}
+  const v=src.slice(s,i);
+  if(/^[+-]?[\d.]+$/.test(v)){st.push({k:'m',s,e:i});continue}
+  if(v=='Tf'){const t=st[st.length-2];cur=t&&t.v}
+  else if(v=='Tj'||v=="'"||v=='TJ'){
+   const t=st[st.length-1];
+   if(t&&cur!=null){const f=F(cur),bs=t.k=='a'?t.a.filter(x=>x.k=='s'):t.k=='s'?[t]:[];
+    const txt=f?bs.map(q=>{let o='';for(let k=0;k+f.w<=q.b.length;k+=f.w)o+=f.dec.get(f.w==2?q.b[k]*256+q.b[k+1]:q.b[k])??'\uFFFD';return o}).join(''):'';
+    runs.push({s:t.s,e:t.e,op:v,f,t:txt})}}
+  else if(v=='BI'){const m=/[\s\0]EI(?=[\s\0]|$)/g;m.lastIndex=i;const r=m.exec(src);i=r?r.index+r[0].length:n}
+  st=[];
+ }
+ return runs;
+}
+function analyze(d,pg){const a=contents(d,pg);a.runs=parse(a.src,d,pg.node.Resources());return a}
+// Um item do pdf.js pode corresponder a vários Tj consecutivos (o Canva escreve 1 glifo por Tj)
+function link(its,runs){
+ const u=new Set;
+ for(const it of its){
+  const k=nz(it.str);let hit=null;
+  for(let j=0;j<runs.length&&!hit;j++){
+   const a=runs[j];if(u.has(j)||!a.f||!nz(a.t))continue;
+   let acc='';
+   for(let m=j;m<runs.length;m++){const b=runs[m];if(u.has(m)||b.f!==a.f)break;acc+=nz(b.t);if(acc==k){hit=[j,m];break}if(!k.startsWith(acc))break}
+  }
+  if(hit){it.run=hit;for(let x=hit[0];x<=hit[1];x++)u.add(x)}
+ }
+}
+
+async function edit(it,txt){
+ const d=await PDFDocument.load(bytes,{updateMetadata:false}),pg=d.getPage(pn-1),a=analyze(d,pg),r=a.runs[it.run[0]];
+ const{h,bad}=encode(r.f,txt);
+ if(bad.size)return toast('A fonte embutida não tem: '+[...bad].map(x=>'“'+x+'”').join(' ')+'. Usa só carateres que a fonte já contém.');
+ const rp=(q,x)=>q.op=='TJ'?'['+x+']':x;let src=a.src;
+ for(let x=it.run[1];x>=it.run[0];x--){const q=a.runs[x];src=src.slice(0,q.s)+rp(q,x==it.run[0]?'<'+h+'>':'<>')+src.slice(q.e)}
+ const c=d.context;
+ pg.node.set(K('Contents'),c.register(c.flateStream(B1(src))));
+ a.refs.forEach(x=>c.delete(x)); // elimina o stream antigo (com o texto original)
+ hist.push(bytes);bytes=await d.save({useObjectStreams:false});
+ await show();
+}
+function clean(d){
+ const c=d.context,del=(o,k)=>{const v=o.get(K(k));if(v instanceof PDFRef)c.delete(v);o.delete(K(k))};
+ const ir=c.trailerInfo.Info;
+ if(ir){const i=c.lookup(ir);if(i&&i.keys)i.keys().forEach(k=>i.delete(k));c.delete(ir)}
+ c.trailerInfo.Info=undefined;c.trailerInfo.ID=undefined;
+ ['Metadata','PieceInfo'].forEach(k=>del(d.catalog,k));
+ d.getPages().forEach(p=>['Metadata','PieceInfo','LastModified'].forEach(k=>del(p.node,k)));
+}
+async function exp(){
+ busy(1);
+ try{
+  const d=await PDFDocument.load(bytes,{updateMetadata:false});
+  if($('#cl').checked)clean(d);
+  const out=await d.save({useObjectStreams:false}),dl=window.claude?await window.claude.use('downloads'):null;
+  if(dl)await dl.save({filename:fname,data:out});
+  else{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out],{type:'application/pdf'}));a.download=fname;a.click()}
+ }catch(e){if(!e||e.code!='declined')toast('Erro ao exportar: '+(e&&e.message||e))}
+ busy(0);
+}
+async function show(){
+ pdf=await pdfjsLib.getDocument({data:bytes.slice()}).promise;
+ pn=Math.min(pn,pdf.numPages);await draw();
+}
+async function draw(){
+ const pg=await pdf.getPage(pn),vp=pg.getViewport({scale:sc}),cv=$('#cv'),dp=window.devicePixelRatio||1,el=$('#pg');
+ el.hidden=false;cv.width=vp.width*dp;cv.height=vp.height*dp;
+ cv.style.width=el.style.width=vp.width+'px';cv.style.height=el.style.height=vp.height+'px';
+ await pg.render({canvasContext:cv.getContext('2d'),viewport:vp,transform:[dp,0,0,dp,0,0]}).promise;
+ const tc=await pg.getTextContent();
+ items=tc.items.filter(x=>x.str!==undefined&&nz(x.str));
+ let runs=[];try{const d=await PDFDocument.load(bytes,{updateMetadata:false});runs=analyze(d,d.getPage(pn-1)).runs}catch(e){}
+ link(items,runs);
+ const ov=$('#ov');ov.replaceChildren();
+ items.forEach(it=>{
+  const t=pdfjsLib.Util.transform(vp.transform,it.transform),h=Math.hypot(t[2],t[3]),e=document.createElement('div');
+  e.className='h'+(it.run==null?' ro':'');
+  e.style.cssText=`left:${t[4]}px;top:${t[5]-h*.85}px;width:${it.width*sc}px;height:${h*1.15}px`;
+  if(it.run==null)e.title='Texto não editável neste editor';else e.onclick=()=>open(e,it,h,tc.styles[it.fontName]);
+  ov.append(e);
+ });
+ $('#pi').textContent=pn+' / '+pdf.numPages;
+ $('#pv').disabled=pn<2;$('#nx').disabled=pn>=pdf.numPages;
+ $('#un').disabled=!hist.length;
+ ['#zo','#zi','#ex'].forEach(s=>$(s).disabled=false);
+}
+function open(e,it,h,s){
+ const i=document.createElement('input');i.className='ed';i.value=it.str;let done=0;
+ i.style.cssText=`left:${e.offsetLeft}px;top:${e.offsetTop}px;min-width:${Math.max(e.offsetWidth+8,60)}px;height:${e.offsetHeight}px;font:${h}px ${(s&&s.fontFamily)||'sans-serif'}`;
+ const fin=async ok=>{if(done)return;done=1;const v=i.value;i.remove();
+  if(ok&&v!==it.str){busy(1);try{await edit(it,v)}catch(x){toast('Erro: '+x.message)}busy(0)}};
+ i.onkeydown=k=>{if(k.key=='Enter')fin(1);if(k.key=='Escape')fin(0)};
+ i.onblur=()=>fin(1);
+ $('#ov').append(i);i.focus();i.select();
+}
+async function load(f){
+ if(!f)return;busy(1);
+ try{
+  fname=f.name;bytes=new Uint8Array(await f.arrayBuffer());hist=[];pn=1;
+  await PDFDocument.load(bytes,{updateMetadata:false});
+  $('#empty').hidden=true;await show();
+  const m=await pdf.getMetadata(),l=Object.entries(m.info||{}).filter(([k,v])=>typeof v=='string'&&v&&!/^Is|Version|Custom/.test(k)).map(([k,v])=>k+': '+v);
+  if(m.metadata)l.push('XMP');
+  $('#meta').textContent=l.length?'Metadados encontrados neste ficheiro → '+l.join(' · '):'Sem metadados visíveis neste ficheiro.';
+ }catch(e){toast('Não consegui abrir este PDF ('+(e.message||e)+'). Se estiver protegido com palavra-passe, remove a proteção primeiro.')}
+ busy(0);
+}
+$('#fi').onchange=e=>load(e.target.files[0]);
+$('#un').onclick=async()=>{if(hist.length){bytes=hist.pop();busy(1);await show();busy(0)}};
+$('#pv').onclick=()=>{pn--;draw()};$('#nx').onclick=()=>{pn++;draw()};
+$('#zi').onclick=()=>{sc=Math.min(3,sc+.2);draw()};$('#zo').onclick=()=>{sc=Math.max(.6,sc-.2);draw()};
+$('#ex').onclick=exp;
+addEventListener('dragover',e=>e.preventDefault());
+addEventListener('drop',e=>{e.preventDefault();load(e.dataTransfer.files[0])});
+</script>
+</body>
+</html>
